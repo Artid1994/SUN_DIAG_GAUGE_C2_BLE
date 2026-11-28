@@ -1,0 +1,4 @@
+.pio/
+c2_firmware/.pio/
+c2_firmware/managed_components/
+c2_firmware/compile_verbose.log
