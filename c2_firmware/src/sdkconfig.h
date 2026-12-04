@@ -1,0 +1,10 @@
+#pragma once
+#include "/home/debian13/.platformio/packages/framework-arduinoespressif32-libs/esp32c2/qio_qspi/include/sdkconfig.h"
+#define CONFIG_BT_NIMBLE_EXT_ADV 1
+#undef CONFIG_BT_NIMBLE_ENABLE_PERIODIC_ADV
+#undef CONFIG_BT_NIMBLE_PERIODIC_ADV_ENH
+#undef CONFIG_BT_NIMBLE_PERIODIC_ADV_SYNC_TRANSFER
+#undef CONFIG_BT_NIMBLE_ENABLE_PERIODIC_SYNC
+#undef CONFIG_BT_NIMBLE_MAX_PERIODIC_SYNCS
+#undef CONFIG_BT_NIMBLE_MAX_PERIODIC_ADVERTISER_LIST
+#undef CONFIG_BT_NIMBLE_EXT_SCAN
