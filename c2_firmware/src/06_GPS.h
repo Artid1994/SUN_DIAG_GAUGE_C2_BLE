@@ -3,8 +3,8 @@
 #include <Arduino.h>
 #include <TinyGPSPlus.h>
 
-// GPS module UART (HardwareSerial RX on GPIO4):
-//   RX  = IO4 (GPS RX pin, via GPIO Matrix)
+// GPS module UART (HardwareSerial RX on GPIO5):
+//   RX  = IO5 (GPS RX pin, via GPIO Matrix)
 //   TX  = IO20 (Debug output, via GPIO Matrix)
 //   baud= 9600
 //   8N1, independent of UART0/UART1 default pins

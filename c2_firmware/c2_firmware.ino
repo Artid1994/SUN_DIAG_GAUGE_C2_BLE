@@ -9,7 +9,7 @@
 #include "06_GPS.h"
 
 void setup() {
-  Serial.begin(9600, SERIAL_8N1, 4, 20);
+  Serial.begin(9600, SERIAL_8N1, 5, 20);
   delay(200);
   Serial.print("[FW] ");
   Serial.print(FW_VERSION);
