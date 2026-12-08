@@ -48,6 +48,7 @@ void loop() {
   if (millis() - lastBle >= BLE_PERIOD_MS) {
     lastBle = millis();
     notifyJson();
+    bleProcessDtcQueue();
   }
 
   static uint32_t ls = 0;

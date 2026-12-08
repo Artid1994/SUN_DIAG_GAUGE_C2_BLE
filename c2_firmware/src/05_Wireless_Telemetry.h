@@ -35,6 +35,9 @@ static bool buildJson(char *o, size_t cap) {
 static bool bleReady = false;
 static uint16_t bleRxValHandle = 0;
 
+static volatile uint8_t sBleDtcCmd = 0;
+static volatile bool sBleDtcNotifyPending = false;
+
 static int bleAdvertise(void);
 static int bleGapEvent(struct ble_gap_event *event, void *) {
   switch (event->type) {
@@ -72,7 +75,27 @@ static int bleGapEvent(struct ble_gap_event *event, void *) {
 
 static int bleChrAccess(uint16_t, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *) {
   if (attr_handle == bleRxValHandle && ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
-    // รับคำสั่ง/PIN จากแอปหรือจอ CYD (ไม่ให้ error)
+    if (ctxt->om) {
+      uint8_t payload[32] = {0};
+      uint16_t plen = OS_MBUF_PKTLEN(ctxt->om);
+      if (plen > 31) plen = 31;
+      os_mbuf_copydata(ctxt->om, 0, plen, payload);
+      payload[plen] = 0;
+
+      if (strstr((const char *)payload, "DTC_READ") != NULL) {
+        dtc.busy = true;
+        strncpy(dtc.status, "READING DTC...", sizeof(dtc.status) - 1);
+        dtc.status[sizeof(dtc.status) - 1] = 0;
+        sBleDtcCmd = 1;
+        sBleDtcNotifyPending = true;
+      } else if (strstr((const char *)payload, "DTC_CLEAR") != NULL) {
+        dtc.busy = true;
+        strncpy(dtc.status, "CLEARING DTC...", sizeof(dtc.status) - 1);
+        dtc.status[sizeof(dtc.status) - 1] = 0;
+        sBleDtcCmd = 2;
+        sBleDtcNotifyPending = true;
+      }
+    }
     return 0;
   }
   return 0;
@@ -206,6 +229,118 @@ static void notifyJson() {
       if (rc != 0) break;
       delay(4);
     }
+  }
+}
+
+static bool bleJsonEscape(const char *in, char *out, size_t cap) {
+  if (!in || !out || cap == 0) return false;
+  size_t o = 0;
+  for (size_t i = 0; in[i] != 0; i++) {
+    unsigned char c = (unsigned char)in[i];
+    if (c == '"' || c == '\\') {
+      if (o + 2 >= cap) break;
+      out[o++] = '\\';
+      out[o++] = (char)c;
+    } else if (c == '\b') {
+      if (o + 2 >= cap) break;
+      out[o++] = '\\';
+      out[o++] = 'b';
+    } else if (c == '\f') {
+      if (o + 2 >= cap) break;
+      out[o++] = '\\';
+      out[o++] = 'f';
+    } else if (c == '\n') {
+      if (o + 2 >= cap) break;
+      out[o++] = '\\';
+      out[o++] = 'n';
+    } else if (c == '\r') {
+      if (o + 2 >= cap) break;
+      out[o++] = '\\';
+      out[o++] = 'r';
+    } else if (c == '\t') {
+      if (o + 2 >= cap) break;
+      out[o++] = '\\';
+      out[o++] = 't';
+    } else if (c < 0x20) {
+      if (o + 6 >= cap) break;
+      o += snprintf(out + o, cap - o, "\\u%04x", c);
+    } else {
+      out[o++] = (char)c;
+    }
+  }
+  out[o] = 0;
+  return true;
+}
+
+static void notifyDtcJson() {
+  if (bleConnHandle == 0xFFFF || !bleSub || bleTxValHandle == 0) return;
+
+  char st_esc[64];
+  bleJsonEscape(dtc.status, st_esc, sizeof(st_esc));
+
+  char b[310];
+  int off = snprintf(b, sizeof(b),
+    "{\"dtc\":1,\"busy\":%d,\"ok\":%d,\"used\":%d,\"cur\":%u,\"pas\":%u,\"cnt\":%u,\"st\":\"%s\",\"c\":[",
+    dtc.busy ? 1 : 0,
+    (dtc.readOk || dtc.clearOk) ? 1 : 0,
+    dtc.count,
+    (unsigned int)dtc.current,
+    (unsigned int)dtc.past,
+    dtc.count,
+    st_esc);
+
+  if (off < 0 || off >= (int)sizeof(b)) {
+    b[0] = 0;
+    return;
+  }
+
+  int remaining = (int)sizeof(b) - off - 1;
+  int lines_added = 0;
+  for (int i = 0; i < 5 && i < dtc.count; i++) {
+    char line_esc[160];
+    bleJsonEscape(dtc.lines[i], line_esc, sizeof(line_esc));
+    int needed = snprintf(b + off, (size_t)remaining, "%s\"%s\"", lines_added > 0 ? "," : "", line_esc);
+    if (needed < 0 || needed >= remaining) break;
+    off += needed;
+    remaining = (int)sizeof(b) - off - 1;
+    lines_added++;
+  }
+
+  int closed = snprintf(b + off, sizeof(b) - (size_t)off, "]}");
+  if (closed < 0) return;
+  off += closed;
+
+  size_t len = (size_t)off;
+  b[len++] = '\n';
+  b[len] = 0;
+
+  size_t chunk = (bleMtu > 3) ? (size_t)(bleMtu - 3) : 20;
+  if (chunk > 180) chunk = 180;
+  for (size_t i = 0; i < len; i += chunk) {
+    size_t k = min(chunk, len - i);
+    os_mbuf *om = ble_hs_mbuf_from_flat(b + i, k);
+    if (!om) return;
+    int rc = ble_gatts_notify_custom(bleConnHandle, bleTxValHandle, om);
+    if (rc != 0) break;
+    delay(4);
+  }
+}
+
+static void bleProcessDtcQueue() {
+  if (sBleDtcNotifyPending) {
+    sBleDtcNotifyPending = false;
+    notifyDtcJson();
+  }
+  if (sBleDtcCmd != 0) {
+    uint8_t cmd = sBleDtcCmd;
+    sBleDtcCmd = 0;
+    if (cmd == 1) {
+      dtcRead();
+    } else if (cmd == 2) {
+      dtcClearCmd();
+    }
+    dtc.busy = false;
+    notifyDtcJson();
   }
 }
 
