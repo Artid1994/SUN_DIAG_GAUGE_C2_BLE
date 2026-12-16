@@ -15,14 +15,19 @@
 static bool buildJson(char *o, size_t cap) {
   bool ok = live.connected && (millis() - live.last < 2000);
   int written = snprintf(o, cap,
-    "{\"type\":\"live\",\"seq\":%lu,\"rpm\":%u,\"afr\":%.2f,\"ect\":%.1f,"
-    "\"tps\":%.1f,\"bat\":%.2f,\"ign\":%.1f,\"inj\":%.2f,"
-    "\"stft\":%.1f,\"ltft\":%.1f,\"stft_ok\":%s,\"ltft_ok\":%s,"
+    "{\"type\":\"live\",\"seq\":%lu,\"fail\":%lu,\"rpm\":%u,\"afr\":%.2f,\"ect\":%.1f,"
+    "\"tps\":%.1f,\"tpsV\":%.2f,\"bat\":%.2f,\"ign\":%.1f,\"inj\":%.2f,"
+    "\"stft\":%.1f,\"ltft\":%.1f,\"iat\":%.1f,\"map\":%.2f,\"o2\":%.2f,"
+    "\"iacv\":%.1f,\"ectV\":%.2f,\"stft_ok\":%s,\"ltft_ok\":%s,"
     "\"ecu\":\"%s\",\"model\":\"%s\",\"gps\":%.1f,\"sats\":%u}\n",
-    (unsigned long)live.seq, ok ? live.rpm : 0, ok ? live.afr : 0,
-    ok ? live.ect : 0, ok ? live.tps : 0, ok ? live.bat : 0,
-    ok ? live.ign : 0, ok ? live.inj : 0, ok ? live.stft : 0,
-    ok ? live.ltft : 0, ok && live.stftOk ? "true" : "false",
+    (unsigned long)live.seq, (unsigned long)klineFailCount,
+    ok ? live.rpm : 0, ok ? live.afr : 0,
+    ok ? live.ect : 0, ok ? live.tps : 0, ok ? live.tpsV : 0,
+    ok ? live.bat : 0, ok ? live.ign : 0, ok ? live.inj : 0,
+    ok ? live.stft : 0, ok ? live.ltft : 0,
+    ok ? live.iat : 0, ok ? live.map : 0, ok ? live.o2 : 0,
+    ok ? live.iacv : 0, ok ? live.ectV : 0,
+    ok && live.stftOk ? "true" : "false",
     ok && live.ltftOk ? "true" : "false", ok ? "ON" : "OFF", model,
     gpsSpeed, (unsigned int)gpsSats);
   if (written < 0 || (size_t)written >= cap) {
@@ -216,7 +221,7 @@ static void notifyJson() {
     lastBleStatus = millis();
   }
   if (bleConnHandle != 0xFFFF && bleSub && bleTxValHandle != 0) {
-    char b[320];
+    char b[384];
     if (!buildJson(b, sizeof(b))) return;
     size_t len = strlen(b);
     size_t chunk = (bleMtu > 3) ? (size_t)(bleMtu - 3) : 20;
@@ -237,35 +242,38 @@ static bool bleJsonEscape(const char *in, char *out, size_t cap) {
   size_t o = 0;
   for (size_t i = 0; in[i] != 0; i++) {
     unsigned char c = (unsigned char)in[i];
-    if (c == '"' || c == '\\') {
-      if (o + 2 >= cap) break;
+    size_t need = 1;
+    if (c == '"' || c == '\\') need = 2;
+    else if (c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t') need = 2;
+    else if (c < 0x20) need = 6;
+
+    if (o + need >= cap) {
+      out[0] = 0;
+      return false; /* Never emit a truncated/partial JSON string. */
+    }
+
+    if (need == 1) {
+      out[o++] = (char)c;
+    } else if (c == '"' || c == '\\') {
       out[o++] = '\\';
       out[o++] = (char)c;
     } else if (c == '\b') {
-      if (o + 2 >= cap) break;
       out[o++] = '\\';
       out[o++] = 'b';
     } else if (c == '\f') {
-      if (o + 2 >= cap) break;
       out[o++] = '\\';
       out[o++] = 'f';
     } else if (c == '\n') {
-      if (o + 2 >= cap) break;
       out[o++] = '\\';
       out[o++] = 'n';
     } else if (c == '\r') {
-      if (o + 2 >= cap) break;
       out[o++] = '\\';
       out[o++] = 'r';
     } else if (c == '\t') {
-      if (o + 2 >= cap) break;
       out[o++] = '\\';
       out[o++] = 't';
-    } else if (c < 0x20) {
-      if (o + 6 >= cap) break;
-      o += snprintf(out + o, cap - o, "\\u%04x", c);
     } else {
-      out[o++] = (char)c;
+      o += snprintf(out + o, cap - o, "\\u%04x", c);
     }
   }
   out[o] = 0;
@@ -276,7 +284,7 @@ static void notifyDtcJson() {
   if (bleConnHandle == 0xFFFF || !bleSub || bleTxValHandle == 0) return;
 
   char st_esc[64];
-  bleJsonEscape(dtc.status, st_esc, sizeof(st_esc));
+  if (!bleJsonEscape(dtc.status, st_esc, sizeof(st_esc))) return;
 
   char b[310];
   int off = snprintf(b, sizeof(b),
@@ -296,9 +304,10 @@ static void notifyDtcJson() {
 
   int remaining = (int)sizeof(b) - off - 1;
   int lines_added = 0;
-  for (int i = 0; i < 5 && i < dtc.count; i++) {
+  for (int i = 0; i < 12 && i < dtc.count; i++) {
     char line_esc[160];
-    bleJsonEscape(dtc.lines[i], line_esc, sizeof(line_esc));
+    if (!bleJsonEscape(dtc.lines[i], line_esc, sizeof(line_esc))) return;
+    if (remaining < 2) break;
     int needed = snprintf(b + off, (size_t)remaining, "%s\"%s\"", lines_added > 0 ? "," : "", line_esc);
     if (needed < 0 || needed >= remaining) break;
     off += needed;
@@ -306,13 +315,14 @@ static void notifyDtcJson() {
     lines_added++;
   }
 
-  int closed = snprintf(b + off, sizeof(b) - (size_t)off, "]}");
-  if (closed < 0) return;
-  off += closed;
+  /* "]}\n" plus NUL needs 4 bytes; never write b[310] or past it. */
+  if ((int)sizeof(b) - off < 4) return;
+  b[off++] = ']';
+  b[off++] = '}';
+  b[off++] = '\n';
+  b[off] = 0;
 
   size_t len = (size_t)off;
-  b[len++] = '\n';
-  b[len] = 0;
 
   size_t chunk = (bleMtu > 3) ? (size_t)(bleMtu - 3) : 20;
   if (chunk > 180) chunk = 180;

@@ -30,6 +30,7 @@
 static constexpr int KLINE_RX_PIN = 7;
 static constexpr int KLINE_TX_PIN = 6;
 static constexpr uint32_t KLINE_BAUD = 10400;
+static constexpr uint32_t KLINE_ECHO_TIMEOUT_MS = 20;
 static constexpr uint32_t USB_BAUD = 9600;
 static constexpr uint32_t BLE_PERIOD_MS = 100;
 static constexpr char BLE_SERVICE_UUID[] = "FFF0";
@@ -66,12 +67,16 @@ static const EcuMap ECU_MAP[] = {
   {"0105050D01", "PCX160", 2, 1, 0},
   {"0105B40D01", "PCX160", 2, 1, 0},
   {"0105B30D01", "PCX160", 2, 1, 0},
+  {"0105B30D02", "PCX160", 2, 1, 0},
+  {"0105B40D02", "PCX160 ABS", 2, 1, 0},
   {"01046D0D01", "CLICK160", 2, 1, 0},
   {"0100B20D01", "WAVE110i", 3, 1, 0},
   {"0100CE0D02", "WAVE110i", 3, 1, 0},
+  {"0100CE0D01", "WAVE110", 3, 1, 0},
   {"0101610D01", "WAVE110i", 3, 1, 0},
   {"0102B90D01", "WAVE110i", 3, 1, 0},
   {"01034C0D01", "WAVE110i", 3, 1, 0},
+  {"01034C0D11", "WAVE110i", 3, 1, 0},
   {"01040F0D01", "WAVE110i", 3, 1, 0},
   {"0105550D01", "WAVE110i", 3, 1, 0},
   {"01033E0D01", "WAVE125i", 3, 1, 0},
@@ -84,7 +89,9 @@ static const EcuMap ECU_MAP[] = {
   {"0103FA0D01", "SUPER CUB110", 3, 1, 0},
   {"0105260D01", "SUPER CUB110", 3, 1, 0},
   {"01010E0D01", "AMBIGUOUS WAVE/CUB", 3, 0, 1},
-  {"0101880D01", "WAVE110i", 3, 1, 0}
+  {"0101880D01", "WAVE110i", 3, 1, 0},
+  {"0106A70D01", "GIORNO+125 2026 (UNVERIFIED)", 1, 0, 0},
+  {"0106900D11", "LEAD125 2026 (UNVERIFIED)", 1, 0, 0}
 };
 
 static constexpr uint8_t ECU_MAP_N = sizeof(ECU_MAP) / sizeof(ECU_MAP[0]);
