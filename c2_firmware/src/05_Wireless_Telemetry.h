@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nvs_flash.h>
+#include <esp_mac.h>
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
@@ -39,6 +40,19 @@ static bool buildJson(char *o, size_t cap) {
 
 static bool bleReady = false;
 static uint16_t bleRxValHandle = 0;
+
+static char bleDeviceName[20];
+static char wifiApName[20];
+
+static void initBleNames() {
+  uint8_t mac[6] = {0};
+  if (esp_read_mac(mac, ESP_MAC_BT) != ESP_OK) {
+    esp_read_mac(mac, ESP_MAC_BASE);
+  }
+  snprintf(bleDeviceName, sizeof(bleDeviceName), "SUN-DIAG-%02X%02X", mac[5], mac[6]);
+  snprintf(wifiApName, sizeof(wifiApName), "SDG-LIVE-%02X%02X", mac[5], mac[6]);
+  Serial.printf("[BLE] name=%s\n", bleDeviceName);
+}
 
 static volatile uint8_t sBleDtcCmd = 0;
 static volatile bool sBleDtcNotifyPending = false;
@@ -133,8 +147,8 @@ static const struct ble_gatt_svc_def bleServices[] = {
   { 0 }
 };
 
-static int bleAdvertise() {
-  if (!bleReady) return -1;
+static int bleAdvertise(void) {
+  if (!bleReady || bleConnHandle != 0xFFFF) return -1;
 
   uint8_t own_addr_type;
   int rc = ble_hs_id_infer_auto(0, &own_addr_type);
@@ -154,8 +168,8 @@ static int bleAdvertise() {
 
   struct ble_hs_adv_fields fields = {0};
   fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-  fields.name = (uint8_t *)"SUN-DIAG-C2-BLE";
-  fields.name_len = (uint8_t)strlen("SUN-DIAG-C2-BLE");
+  fields.name = (uint8_t *)bleDeviceName;
+  fields.name_len = (uint8_t)strlen(bleDeviceName);
   fields.name_is_complete = 1;
   os_mbuf *adv_mbuf = ble_hs_mbuf_from_flat(NULL, 0);
   if (!adv_mbuf) return BLE_HS_ENOMEM;
@@ -199,7 +213,8 @@ static void initBle() {
   nimble_port_init();
   ble_svc_gap_init();
   ble_svc_gatt_init();
-  ble_svc_gap_device_name_set("SUN-DIAG-C2-BLE");
+  initBleNames();
+  ble_svc_gap_device_name_set(bleDeviceName);
   ble_gatts_count_cfg(bleServices);
   ble_gatts_add_svcs(bleServices);
   nimble_port_freertos_init([](void *) { nimble_port_run(); });
@@ -359,7 +374,7 @@ static void initWeb() {
   return;
 #else
   WiFi.mode(WIFI_AP);
-  WiFi.softAP("SDG-LIVE");
+  WiFi.softAP(wifiApName);
   web.begin();
 #endif
 }

@@ -4,6 +4,20 @@ NodeMcu-ESP32-C2 ฝั่ง **BLE transmitter** สำหรับอ่าน
 
 **Version:** `beta001` (`FW_VERSION`, `FW_BUILD` ใน `c2_firmware/src/00_Config.h`)
 
+## Board & Port / บอร์ดและพอร์ต
+
+| Item / รายการ | Value / ค่า |
+|---|---|
+| SoC | ESP32-C2 (`ESP8684H`), RISC-V, 2 MB Flash |
+| USB/UART | CH340C → `/dev/ttyUSB0` |
+| UART0 GPS/debug | `RX=IO5`, `TX=IO20`, `9600` 8N1 |
+| K-Line | `RX=IO7`, `TX=IO6`, `10400` 8N1, 3.3 V transceiver only |
+| Debug/monitor | `arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=9600` |
+| Avoid | `IO9` (do not use at boot) |
+
+**ไทย:** ใช้ UART0 ผ่าน GPIO Matrix สำหรับ GPS/debug; `Serial` ไม่ควรใช้ SoftwareSerial เพราะ C2 เป็น RISC-V และเกิด Framing Error ขณะรัน NimBLE/Wi-Fi  
+**English:** UART0 is remapped through the GPIO Matrix for GPS/debug; do not use SoftwareSerial on the RISC-V C2 (framing errors with NimBLE/Wi-Fi).
+
 ## Hardware / pinout
 
 | สัญญาณ | ขา | หมายเหตุ |
@@ -29,7 +43,7 @@ NodeMcu-ESP32-C2 ฝั่ง **BLE transmitter** สำหรับอ่าน
 ## Wireless
 
 - **BLE** (ESP-IDF NimBLE, Extended Advertising, 1M PHY, JSON ~10 Hz)
-  - Device name: `SUN-DIAG-C2-BLE`
+  - Device name: auto `SUN-DIAG-XXXX` (AP `SDG-LIVE-XXXX`) from BT MAC last 2 bytes; tested `SUN-DIAG-3A00`
   - Service UUID: `0xFFF0` / `0000fff0-0000-1000-8000-00805f9b34fb`
   - Notify UUID: `0xFFF1` / `0000fff1-0000-1000-8000-00805f9b34fb`
   - Write UUID: `0xFFF2` — รับ `DTC_READ`/`DTC_CLEAR` และตอบทาง `0xFFF1` ด้วย `{"dtc":1,...}`
@@ -38,7 +52,24 @@ NodeMcu-ESP32-C2 ฝั่ง **BLE transmitter** สำหรับอ่าน
   - JSON มี `fail` และ sensor เฉลี่ย `iat`, `map`, `o2`, `iacv`, `tpsV`, `ectV` พร้อม `gps`/`sats`
   - buffer ส่ง live คือ 384 bytes; ค่าสูงสุดประมาณ 340 bytes เพราะมี 6 sensor + `fail` เพิ่ม ถ้าเกิน buffer `buildJson()` จะคืน false ไม่ตัด JSON ตรงกลาง (300 bytes เดิมไม่พอสำหรับ schema นี้)
   - ฝั่งรับต้อง compose notification หลายชิ้นให้เป็น JSON เต็ม
-- **Wi-Fi AP** (ถ้าเปิด `ENABLE_WIFI`): SSID `SDG-LIVE`, `http://192.168.4.1/data`
+- **Wi-Fi AP** currently disabled (`ENABLE_WIFI=0`); if enabled, SSID `SDG-LIVE-XXXX`, `http://192.168.4.1/data`
+
+### BLE 1-to-1 Lock & Auto Naming / ล็อก 1 ต่อ 1 และชื่ออัตโนมัติ
+
+**ไทย:** `05_Wireless_Telemetry.h` ใช้ `esp_read_mac(..., ESP_MAC_BT)` (fallback `ESP_MAC_BASE`) แล้วสร้าง `SUN-DIAG-%02X%02X` จาก byte สุดท้าย 2 ของ MAC; `bleAdvertise()` จะคืน `-1` เมื่อ `bleConnHandle != 0xFFFF` ดังนั้นเมื่อมี client เชื่อมอยู่จะไม่ advertise ซ้ำ (1-to-1)  
+**English:** `05_Wireless_Telemetry.h` derives `SUN-DIAG-XXXX` / `SDG-LIVE-XXXX` from `esp_read_mac(..., ESP_MAC_BT)` with `ESP_MAC_BASE` fallback. `bleAdvertise()` returns `-1` when `bleConnHandle != 0xFFFF`, so advertising is 1-to-1 and stops while connected.  
+Tested: `[BLE] name=SUN-DIAG-3A00`, `[BLE] adv_rc=0 adv=1`, zero panics.
+
+### DTC / DLC / `0xFFF2`
+
+| Command / คำสั่ง | Behavior / พฤติกรรม |
+|---|---|
+| `DTC_READ` via Write `0xFFF2` | Read active/history DTCs; response on Notify `0xFFF1` as JSON |
+| `DTC_CLEAR` via Write `0xFFF2` | Clear DTCs when the ECU/cycle allows; same JSON response path |
+| `{"dtc":1,...}` | Confirm/status payload returned on `0xFFF1` |
+
+**ไทย:** command/path เดียวกันกับ CYD client; อย่าส่งต่อ K-Line ตรงจาก CYD  
+**English:** same command path as the CYD client; the display does not inject K-Line frames.
 
 ## โครงสร้าง
 
@@ -74,7 +105,26 @@ pio run -d c2_firmware -t upload --upload-port /dev/ttyUSB0
 arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=9600
 ```
 
-Build ล่าสุด (`pio run` เท่านั้น, ไม่ flash): Flash 644,126 / 1,310,720 bytes (49.1%), RAM 23,740 / 278,528 bytes (8.5%)
+Build ล่าสุด (`pio run` เท่านั้น, ไม่ flash): Flash 644,304 / 1,310,720 bytes (49.2%), RAM 23,772 / 278,528 bytes (8.5%)  
+Confirmed boot: `[BLE] name=SUN-DIAG-3A00`, `[BLE] adv_rc=0 adv=1`, zero panics.
+
+### Build/Upload Quick Reference / สรุปคำสั่ง
+
+| Task / งาน | Command / คำสั่ง |
+|---|---|
+| Build | `pio run -d c2_firmware` |
+| Upload | `pio run -d c2_firmware -t upload --upload-port /dev/ttyUSB0` |
+| Monitor | `arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=9600` |
+| BLE scan (Linux) | `bluetoothctl` → `scan on` → look for `SUN-DIAG-3A00` |
+
+**ไทย:** build แยกจาก upload; อย่าอ้างว่า flash สำเร็จถ้าไม่ได้ใช้ `-t upload`  
+**English:** build and upload are separate; do not claim a flash unless `-t upload` was used.
+
+### Next steps / ขั้นตอนถัดไป
+
+- Test live pairing between CYD and this C2/C3 box; verify `SUN-DIAG-3A00` / `SUN-DIAG-B7C6` appears once and 1-to-1 advertising stops on connect.
+- Optional gate for `0xFFF2`: add a PIN/confirmation gate before DTC_READ/DTC_CLEAR if the final product requires it.
+- Commit the README/menu changes when ready; do not commit or push firmware binaries.
 
 ## Troubleshooting Note
 
