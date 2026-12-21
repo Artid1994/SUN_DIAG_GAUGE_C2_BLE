@@ -32,8 +32,11 @@ static bool dtcReadGroup(uint8_t svc, bool cur) {
       }
 
       if (!dup && dtc.count < 12) {
-        snprintf(dtc.lines[dtc.count++], 72,
+        snprintf(dtc.lines[dtc.count], 72,
                  "%c %02u-%02u UNKNOWN DTC", cur ? 'C' : 'P', a, b);
+        // Only advance counters when a line was actually stored, so cur/pas
+        // can never exceed the 12-slot lines[] capacity.
+        dtc.count++;
         if (cur) dtc.current++;
         else dtc.past++;
       }
@@ -46,16 +49,18 @@ static bool dtcReadGroup(uint8_t svc, bool cur) {
 }
 
 static void dtcRead() {
+  // Every path leaves dtc.busy consistent, including the early returns.
+  dtc.busy = true;
   if (live.rpm > 0) {
+    dtc.busy = false;
     strcpy(dtc.status, "READ LOCK: ENGINE RUNNING");
     return;
   }
 
-  dtc.busy = true;
   dtcClear();
   if (!ensure()) {
-    strcpy(dtc.status, "READ FAILED: ECU OFF");
     dtc.busy = false;
+    strcpy(dtc.status, "READ FAILED: ECU OFF");
     return;
   }
 
@@ -69,23 +74,31 @@ static void dtcRead() {
 }
 
 static void dtcClearCmd() {
+  // dtc.busy is owned by bleProcessDtcQueue(); reset on every path so a
+  // rejected clear (RPM/battery/not-read-yet/no-code/limit) cannot wedge it.
+  dtc.busy = true;
   if (live.rpm > 0) {
+    dtc.busy = false;
     strcpy(dtc.status, "CLEAR LOCK: RPM!=0");
     return;
   }
   if (live.bat < 11.5f) {
+    dtc.busy = false;
     strcpy(dtc.status, "CLEAR LOCK: BAT<11.5V");
     return;
   }
   if (!dtc.readOk) {
+    dtc.busy = false;
     strcpy(dtc.status, "CLEAR LOCK: READ FIRST");
     return;
   }
   if (dtc.count == 0) {
+    dtc.busy = false;
     strcpy(dtc.status, "CLEAR LOCK: NO CODE");
     return;
   }
   if (dtc.clearUsedThisIgnition) {
+    dtc.busy = false;
     strcpy(dtc.status, "CLEAR LOCK: CLEAR LIMIT");
     return;
   }
@@ -95,6 +108,7 @@ static void dtcClearCmd() {
   uint8_t r[32];
   uint8_t n = 0;
   if (!sendFrame(c, 5, r, sizeof(r), n, 500)) {
+    dtc.busy = false;
     dtc.clearOk = false;
     strcpy(dtc.status, "CLEAR FAILED");
     return;

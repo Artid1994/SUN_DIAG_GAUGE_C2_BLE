@@ -330,7 +330,7 @@ static void notifyDtcJson() {
     lines_added++;
   }
 
-  /* "]}\n" plus NUL needs 4 bytes; never write b[310] or past it. */
+  /* "]}" + newline + NUL needs 4 bytes; never write b[310] or past it. */
   if ((int)sizeof(b) - off < 4) return;
   b[off++] = ']';
   b[off++] = '}';
