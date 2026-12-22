@@ -301,7 +301,11 @@ static void notifyDtcJson() {
   char st_esc[64];
   if (!bleJsonEscape(dtc.status, st_esc, sizeof(st_esc))) return;
 
-  char b[310];
+  char b[1024];
+
+  // Reserve the header with the maximum possible cnt (12) so its length is
+  // known before deciding how many entries fit. It is rewritten below with
+  // the ACTUAL number of entries written into "c":[...] so "cnt" never lies.
   int off = snprintf(b, sizeof(b),
     "{\"dtc\":1,\"busy\":%d,\"ok\":%d,\"used\":%d,\"cur\":%u,\"pas\":%u,\"cnt\":%u,\"st\":\"%s\",\"c\":[",
     dtc.busy ? 1 : 0,
@@ -309,29 +313,53 @@ static void notifyDtcJson() {
     dtc.clearUsedThisIgnition ? 1 : 0,
     (unsigned int)dtc.current,
     (unsigned int)dtc.past,
-    dtc.count,
+    12,
     st_esc);
-
   if (off < 0 || off >= (int)sizeof(b)) {
     b[0] = 0;
     return;
   }
 
-  int remaining = (int)sizeof(b) - off - 1;
+  const size_t reserved = (size_t)off;
+  const size_t budget = sizeof(b) - reserved - 3; /* "]" "}" "\0" */
+
+  /* Pass 1: count how many of the 12 slots actually fit in the budget. */
   int lines_added = 0;
+  size_t arr_len = 0;
   for (int i = 0; i < 12 && i < dtc.count; i++) {
     char line_esc[160];
-    if (!bleJsonEscape(dtc.lines[i], line_esc, sizeof(line_esc))) return;
-    if (remaining < 2) break;
-    int needed = snprintf(b + off, (size_t)remaining, "%s\"%s\"", lines_added > 0 ? "," : "", line_esc);
-    if (needed < 0 || needed >= remaining) break;
-    off += needed;
-    remaining = (int)sizeof(b) - off - 1;
+    if (!bleJsonEscape(dtc.lines[i], line_esc, sizeof(line_esc))) break;
+    size_t need = (lines_added > 0 ? 1 : 0) + 2 + strlen(line_esc);
+    if (arr_len + need + 1 > budget) break;
+    arr_len += need;
     lines_added++;
   }
 
-  /* "]}" + newline + NUL needs 4 bytes; never write b[310] or past it. */
-  if ((int)sizeof(b) - off < 4) return;
+  /* Pass 2: rewrite the header with the real count, then emit exactly those lines. */
+  off = snprintf(b, sizeof(b),
+    "{\"dtc\":1,\"busy\":%d,\"ok\":%d,\"used\":%d,\"cur\":%u,\"pas\":%u,\"cnt\":%u,\"st\":\"%s\",\"c\":[",
+    dtc.busy ? 1 : 0,
+    (dtc.readOk || dtc.clearOk) ? 1 : 0,
+    dtc.clearUsedThisIgnition ? 1 : 0,
+    (unsigned int)dtc.current,
+    (unsigned int)dtc.past,
+    (unsigned int)lines_added,
+    st_esc);
+  if (off < 0 || off >= (int)sizeof(b)) {
+    b[0] = 0;
+    return;
+  }
+
+  for (int i = 0; i < lines_added; i++) {
+    char line_esc[160];
+    if (!bleJsonEscape(dtc.lines[i], line_esc, sizeof(line_esc))) break;
+    int needed = snprintf(b + off, sizeof(b) - (size_t)off - 1, "%s\"%s\"", i > 0 ? "," : "", line_esc);
+    if (needed < 0 || (size_t)needed >= sizeof(b) - (size_t)off - 1) break;
+    off += needed;
+  }
+
+  /* "]}" + newline + NUL needs 4 bytes; never write past b[1024). */
+  if ((int)sizeof(b) - off < 4) { b[0] = 0; return; }
   b[off++] = ']';
   b[off++] = '}';
   b[off++] = '\n';
