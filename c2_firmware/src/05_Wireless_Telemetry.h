@@ -49,8 +49,8 @@ static void initBleNames() {
   if (esp_read_mac(mac, ESP_MAC_BT) != ESP_OK) {
     esp_read_mac(mac, ESP_MAC_BASE);
   }
-  snprintf(bleDeviceName, sizeof(bleDeviceName), "SUN-DIAG-%02X%02X", mac[5], mac[6]);
-  snprintf(wifiApName, sizeof(wifiApName), "SDG-LIVE-%02X%02X", mac[5], mac[6]);
+  snprintf(bleDeviceName, sizeof(bleDeviceName), "SUN-DIAG-%02X%02X", mac[4], mac[5]);
+  snprintf(wifiApName, sizeof(wifiApName), "SDG-LIVE-%02X%02X", mac[4], mac[5]);
   Serial.printf("[BLE] name=%s\n", bleDeviceName);
 }
 
@@ -306,7 +306,7 @@ static void notifyDtcJson() {
     "{\"dtc\":1,\"busy\":%d,\"ok\":%d,\"used\":%d,\"cur\":%u,\"pas\":%u,\"cnt\":%u,\"st\":\"%s\",\"c\":[",
     dtc.busy ? 1 : 0,
     (dtc.readOk || dtc.clearOk) ? 1 : 0,
-    dtc.count,
+    dtc.clearUsedThisIgnition ? 1 : 0,
     (unsigned int)dtc.current,
     (unsigned int)dtc.past,
     dtc.count,
