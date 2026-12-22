@@ -33,7 +33,6 @@ void loop() {
         failCount = 0;
       } else if (++failCount >= 3) {
         group = 0;
-        dtc.clearUsedThisIgnition = false;
         live.connected = false;
         failCount = 0;
 #if DEBUG_KLINE

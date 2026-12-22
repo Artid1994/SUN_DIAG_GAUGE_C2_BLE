@@ -102,15 +102,9 @@ static int bleChrAccess(uint16_t, uint16_t attr_handle, struct ble_gatt_access_c
       payload[plen] = 0;
 
       if (strstr((const char *)payload, "DTC_READ") != NULL) {
-        dtc.busy = true;
-        strncpy(dtc.status, "READING DTC...", sizeof(dtc.status) - 1);
-        dtc.status[sizeof(dtc.status) - 1] = 0;
         sBleDtcCmd = 1;
         sBleDtcNotifyPending = true;
       } else if (strstr((const char *)payload, "DTC_CLEAR") != NULL) {
-        dtc.busy = true;
-        strncpy(dtc.status, "CLEARING DTC...", sizeof(dtc.status) - 1);
-        dtc.status[sizeof(dtc.status) - 1] = 0;
         sBleDtcCmd = 2;
         sBleDtcNotifyPending = true;
       }
@@ -380,13 +374,15 @@ static void notifyDtcJson() {
 }
 
 static void bleProcessDtcQueue() {
-  if (sBleDtcNotifyPending) {
-    sBleDtcNotifyPending = false;
-    notifyDtcJson();
-  }
   if (sBleDtcCmd != 0) {
     uint8_t cmd = sBleDtcCmd;
     sBleDtcCmd = 0;
+    sBleDtcNotifyPending = false;
+    dtc.busy = true;
+    strncpy(dtc.status, cmd == 1 ? "READING DTC..." : "CLEARING DTC...",
+            sizeof(dtc.status) - 1);
+    dtc.status[sizeof(dtc.status) - 1] = 0;
+    notifyDtcJson();
     if (cmd == 1) {
       dtcRead();
     } else if (cmd == 2) {
