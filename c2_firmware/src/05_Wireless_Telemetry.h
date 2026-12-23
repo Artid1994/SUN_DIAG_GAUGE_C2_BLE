@@ -14,13 +14,17 @@
 #include "06_GPS.h"
 
 static bool buildJson(char *o, size_t cap) {
+  // notifyJson() passes a 384-byte buffer. Worst case is 377 chars + NUL
+  // (31-byte model, 10-digit seq/fail/sats/epoch, large GPS speed), including
+  // the "epoch_s" field, so 384 leaves 6 bytes spare. The snprintf() length
+  // check below still rejects any future format change that would overrun.
   bool ok = live.connected && (millis() - live.last < 2000);
   int written = snprintf(o, cap,
     "{\"type\":\"live\",\"seq\":%lu,\"fail\":%lu,\"rpm\":%u,\"afr\":%.2f,\"ect\":%.1f,"
     "\"tps\":%.1f,\"tpsV\":%.2f,\"bat\":%.2f,\"ign\":%.1f,\"inj\":%.2f,"
     "\"stft\":%.1f,\"ltft\":%.1f,\"iat\":%.1f,\"map\":%.2f,\"o2\":%.2f,"
     "\"iacv\":%.1f,\"ectV\":%.2f,\"stft_ok\":%s,\"ltft_ok\":%s,"
-    "\"ecu\":\"%s\",\"model\":\"%s\",\"gps\":%.1f,\"sats\":%u}\n",
+    "\"ecu\":\"%s\",\"model\":\"%s\",\"gps\":%.1f,\"sats\":%u,\"epoch_s\":%lu}\n",
     (unsigned long)live.seq, (unsigned long)klineFailCount,
     ok ? live.rpm : 0, ok ? live.afr : 0,
     ok ? live.ect : 0, ok ? live.tps : 0, ok ? live.tpsV : 0,
@@ -30,7 +34,8 @@ static bool buildJson(char *o, size_t cap) {
     ok ? live.iacv : 0, ok ? live.ectV : 0,
     ok && live.stftOk ? "true" : "false",
     ok && live.ltftOk ? "true" : "false", ok ? "ON" : "OFF", model,
-    gpsSpeed, (unsigned int)gpsSats);
+    gpsSpeed, (unsigned int)gpsSats,
+    (unsigned long)(gpsTimeValid ? gpsEpochS : 0u));
   if (written < 0 || (size_t)written >= cap) {
     if (cap) o[0] = 0;
     return false;
@@ -231,6 +236,9 @@ static void notifyJson() {
   }
   if (bleConnHandle != 0xFFFF && bleSub && bleTxValHandle != 0) {
     char b[384];
+    // 378 = worst-case 377 chars + NUL; buildJson() enforces the same cap at
+    // runtime, so a full JSON never exceeds this buffer or the 180-byte chunks.
+    static_assert(sizeof(b) >= 378, "BLE live JSON buffer too small for epoch_s");
     if (!buildJson(b, sizeof(b))) return;
     size_t len = strlen(b);
     size_t chunk = (bleMtu > 3) ? (size_t)(bleMtu - 3) : 20;
